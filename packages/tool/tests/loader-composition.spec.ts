@@ -12,6 +12,8 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import Codegraph from '@huanlin/dsh-plugin-codegraph-service'
@@ -107,9 +109,11 @@ function resultText(result: { content: { type: string; text?: string }[] }): str
 async function boot(projectRoot: string, toolConfigLines: readonly string[] = []): Promise<Context> {
   const configPath = join(projectRoot, 'cordis.yml')
   await writeFile(configPath, [
+    "- name: '@deepseek-ai/dsh-session-projection'",
     "- name: '@deepseek-ai/dsh-agent'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@deepseek-ai/dsh-fs-local'",
     '  config:',
     `    cwd: ${JSON.stringify(projectRoot)}`,
@@ -126,9 +130,11 @@ async function boot(projectRoot: string, toolConfigLines: readonly string[] = []
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
+    ['@deepseek-ai/dsh-session-projection', SessionProjections],
     ['@deepseek-ai/dsh-agent', AgentRegistry],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
     ['@deepseek-ai/dsh-fs-local', FsLocal],
     ['@huanlin/dsh-plugin-codegraph-service', Codegraph],
     ['@huanlin/dsh-plugin-codegraph-sqlite', CodegraphSqlite],
@@ -147,13 +153,14 @@ async function boot(projectRoot: string, toolConfigLines: readonly string[] = []
 }
 
 async function call(ctx: Context, owner: Agent, args: Record<string, unknown>, id = 'call') {
-  return ctx.tools.execute({
+  const batch = await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id: ToolCallId(id), name: 'codegraph', arguments: JSON.stringify(args) }],
     signal: new AbortController().signal,
-    callId: ToolCallId(id),
-    name: 'codegraph',
-    arguments: args,
     agent: owner,
   })
+  const settled = batch.results[0]
+  if (settled === undefined) throw new Error('the executor settled no result for the single call')
+  return settled.result
 }
 
 describe('tool-codegraph real Loader composition through cordis.yml', () => {
@@ -257,9 +264,11 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
 async function bootWithIndexer(projectRoot: string): Promise<Context> {
   const configPath = join(projectRoot, 'cordis.yml')
   await writeFile(configPath, [
+    "- name: '@deepseek-ai/dsh-session-projection'",
     "- name: '@deepseek-ai/dsh-agent'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@deepseek-ai/dsh-fs-local'",
     '  config:',
     `    cwd: ${JSON.stringify(projectRoot)}`,
@@ -278,9 +287,11 @@ async function bootWithIndexer(projectRoot: string): Promise<Context> {
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
+    ['@deepseek-ai/dsh-session-projection', SessionProjections],
     ['@deepseek-ai/dsh-agent', AgentRegistry],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
     ['@deepseek-ai/dsh-fs-local', FsLocal],
     ['@huanlin/dsh-plugin-codegraph-service', Codegraph],
     ['@huanlin/dsh-plugin-codegraph-sqlite', CodegraphSqlite],
@@ -318,13 +329,12 @@ describe('codegraph_index real Loader composition through cordis.yml', () => {
     expect(resultText(before)).toBe(`No index for \`${root}\`. Run codegraph_index to build one.`)
     await expect(access(databasePath)).rejects.toThrow()
 
-    const indexResult = await ctx.tools.execute({
+    const indexBatch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: ToolCallId('index'), name: 'codegraph_index', arguments: '{}' }],
       signal: new AbortController().signal,
-      callId: ToolCallId('index'),
-      name: 'codegraph_index',
-      arguments: {},
       agent: owner,
     })
+    const indexResult = indexBatch.results[0]!.result
     expect(indexResult.isError).toBe(false)
     expect(resultText(indexResult)).toContain('files indexed')
 

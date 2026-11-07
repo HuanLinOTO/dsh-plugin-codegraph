@@ -7,8 +7,11 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import Codegraph, { CodegraphIndexerId, CodegraphNodeId, CodegraphStoreId } from '@huanlin/dsh-plugin-codegraph-service'
 import type { CodegraphIndexReport, CodegraphNode, CodegraphRequest, CodegraphStoreProvider } from '@huanlin/dsh-plugin-codegraph-service'
@@ -71,6 +74,27 @@ const stubInbox = (): Inbox => ({
   remove: () => false,
   splice: () => [],
 })
+
+/**
+ * Run one model tool call through the batch executor and return its settled result.
+ * The executor settles one outcome per input call, in input order.
+ * @param ctx - composed harness context owning the executor.
+ * @param call - tool id, tool name, parsed arguments, and optional owning Agent.
+ * @returns the settled result for that single call.
+ */
+async function executeOne(
+  ctx: Context,
+  call: { id: string; name: string; args: Record<string, unknown>; agent?: Agent },
+): Promise<ToolExecutionResult> {
+  const batch = await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id: ToolCallId(call.id), name: call.name, arguments: JSON.stringify(call.args) }],
+    signal: new AbortController().signal,
+    ...call.agent === undefined ? {} : { agent: call.agent },
+  })
+  const settled = batch.results[0]
+  if (settled === undefined) throw new Error('the executor settled no result for the single call')
+  return settled.result
+}
 
 describe('model-facing projection', () => {
   it('drops graph-only fields and renames positions for the model', () => {
@@ -441,9 +465,11 @@ describe('the tool plugin', () => {
     indexed.length = 0
     const ctx = new Context()
     context = ctx
+    await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     const store: CodegraphStoreProvider = {
@@ -484,21 +510,12 @@ describe('the tool plugin', () => {
   }
 
   async function call(ctx: Context, owner: Agent, args: Record<string, unknown>, id = 'unit') {
-    return ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId(id),
-      name: 'codegraph',
-      arguments: args,
-      agent: owner,
-    })
+    return executeOne(ctx, { id, name: 'codegraph', args, agent: owner })
   }
 
   async function callIndex(ctx: Context, owner: Agent | undefined, args: Record<string, unknown>, id = 'index') {
-    return ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId(id),
-      name: 'codegraph_index',
-      arguments: args,
+    return executeOne(ctx, {
+      id, name: 'codegraph_index', args,
       ...owner === undefined ? {} : { agent: owner },
     })
   }
@@ -631,11 +648,8 @@ describe('the tool plugin', () => {
   it('fails a call made outside any session workspace', async () => {
     const root = await workspace()
     const ctx = await mount(root)
-    const result = await ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId('no-agent'),
-      name: 'codegraph',
-      arguments: { operation: 'status' },
+    const result = await executeOne(ctx, {
+      id: 'no-agent', name: 'codegraph', args: { operation: 'status' },
     })
     expect(result.isError).toBe(true)
   })
@@ -654,9 +668,11 @@ describe('status against a root no store claims', () => {
   async function mountWithoutStore(root: string): Promise<Context> {
     const ctx = new Context()
     context = ctx
+    await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     await ctx.plugin(ToolCodegraph)
@@ -682,12 +698,8 @@ describe('status against a root no store claims', () => {
   it('answers indexed:false rather than failing when nothing claims the root', async () => {
     const root = await workspace()
     const ctx = await mountWithoutStore(root)
-    const result = await ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId('unindexed-status'),
-      name: 'codegraph',
-      arguments: { operation: 'status' },
-      agent: owner(ctx, root),
+    const result = await executeOne(ctx, {
+      id: 'unindexed-status', name: 'codegraph', args: { operation: 'status' }, agent: owner(ctx, root),
     })
     expect(result.isError).toBe(false)
     const text = result.content.map(block => block.type === 'text' ? block.text : '').join('')
@@ -729,9 +741,11 @@ describe('answers a store returns when nothing resolves', () => {
   async function mountEmpty(root: string): Promise<Context> {
     const ctx = new Context()
     context = ctx
+    await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     ctx.codegraph.registerStore({
@@ -769,12 +783,8 @@ describe('answers a store returns when nothing resolves', () => {
   ])('reports %s against an unresolved symbol as a successful answer', async (label, args) => {
     const root = await workspace()
     const ctx = await mountEmpty(root)
-    const result = await ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId(`empty-${label}`),
-      name: 'codegraph',
-      arguments: args,
-      agent: owner(ctx, root),
+    const result = await executeOne(ctx, {
+      id: `empty-${label}`, name: 'codegraph', args, agent: owner(ctx, root),
     })
     expect(result.isError).toBe(false)
   })
@@ -784,12 +794,8 @@ describe('answers a store returns when nothing resolves', () => {
     const ctx = await mountEmpty(root)
     const agentValue = owner(ctx, root)
     for (const args of [{ operation: 'search', query: 'gone' }, { operation: 'files' }]) {
-      const result = await ctx.tools.execute({
-        signal: new AbortController().signal,
-        callId: ToolCallId(`bare-${args.operation}`),
-        name: 'codegraph',
-        arguments: args,
-        agent: agentValue,
+      const result = await executeOne(ctx, {
+        id: `bare-${args.operation}`, name: 'codegraph', args, agent: agentValue,
       })
       expect(result.isError).toBe(false)
     }
@@ -798,12 +804,9 @@ describe('answers a store returns when nothing resolves', () => {
   it('explores a file the index names but the workspace no longer holds', async () => {
     const root = await workspace()
     const ctx = await mountEmpty(root)
-    const result = await ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId('explore-missing'),
-      name: 'codegraph',
-      arguments: { operation: 'explore', query: 'gone' },
-      agent: owner(ctx, root),
+    const result = await executeOne(ctx, {
+      id: 'explore-missing', name: 'codegraph',
+      args: { operation: 'explore', query: 'gone' }, agent: owner(ctx, root),
     })
     expect(result.isError).toBe(false)
     expect(result.content.map(block => block.type === 'text' ? block.text : '').join(''))
@@ -825,9 +828,11 @@ describe('the last shapes a trace answer can take', () => {
     const root = await workspace()
     const ctx = new Context()
     context = ctx
+    await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     ctx.codegraph.registerStore({
@@ -849,12 +854,9 @@ describe('the last shapes a trace answer can take', () => {
       whenIdle: () => Promise.resolve(),
     }
     ctx.agents.register(value)
-    const result = await ctx.tools.execute({
-      signal: new AbortController().signal,
-      callId: ToolCallId('trace-no-origin'),
-      name: 'codegraph',
-      arguments: { operation: 'trace', from: 'gone', to: 'main' },
-      agent: value,
+    const result = await executeOne(ctx, {
+      id: 'trace-no-origin', name: 'codegraph',
+      args: { operation: 'trace', from: 'gone', to: 'main' }, agent: value,
     })
     expect(result.isError).toBe(false)
     expect(result.content.map(block => block.type === 'text' ? block.text : '').join(''))

@@ -14,6 +14,8 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import Codegraph from '@huanlin/dsh-plugin-codegraph-service'
@@ -51,9 +53,11 @@ describe.skipIf(!present)('tool-codegraph against a live external index', () => 
     boot = await mkdtemp(join(tmpdir(), 'dsh-codegraph-live-'))
     const configPath = join(boot, 'cordis.yml')
     await writeFile(configPath, [
+      "- name: '@deepseek-ai/dsh-session-projection'",
       "- name: '@deepseek-ai/dsh-agent'",
       "- name: '@deepseek-ai/dsh-system-prompt'",
       "- name: '@deepseek-ai/dsh-tools'",
+      "- name: '@deepseek-ai/dsh-tool-executor-native'",
       "- name: '@deepseek-ai/dsh-fs-local'",
       '  config:',
       `    cwd: ${JSON.stringify(WORKSPACE)}`,
@@ -69,9 +73,11 @@ describe.skipIf(!present)('tool-codegraph against a live external index', () => 
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
     const modules = new Map<string, unknown>([
+      ['@deepseek-ai/dsh-session-projection', SessionProjections],
       ['@deepseek-ai/dsh-agent', AgentRegistry],
       ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
       ['@deepseek-ai/dsh-tools', ToolRuntime],
+      ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
       ['@deepseek-ai/dsh-fs-local', FsLocal],
       ['@huanlin/dsh-plugin-codegraph-service', Codegraph],
       ['@huanlin/dsh-plugin-codegraph-sqlite', CodegraphSqlite],
@@ -121,13 +127,12 @@ describe.skipIf(!present)('tool-codegraph against a live external index', () => 
     ]
     const transcript: string[] = []
     for (const [index, args] of calls.entries()) {
-      const result = await ctx.tools.execute({
+      const batch = await ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: ToolCallId(`live-${index}`), name: 'codegraph', arguments: JSON.stringify(args) }],
         signal: new AbortController().signal,
-        callId: ToolCallId(`live-${index}`),
-        name: 'codegraph',
-        arguments: args,
         agent: owner,
       })
+      const result = batch.results[0]!.result
       const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('')
       transcript.push(`### ${JSON.stringify(args['operation'])} (isError=${result.isError})\n${text}`)
       expect(result.isError).toBe(false)
