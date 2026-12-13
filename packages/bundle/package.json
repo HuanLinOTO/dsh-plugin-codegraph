@@ -1,6 +1,6 @@
 {
   "name": "@huanlin/dsh-plugin-codegraph",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Structural code intelligence for DeepSeek Harness — gives the agent codegraph and codegraph_index tools to find where a symbol is declared, what calls it, what a change reaches, and how one symbol reaches another, from a tree-sitter index it builds itself",
   "keywords": [
     "dsh",
@@ -50,5 +50,8 @@
     "@huanlin/dsh-plugin-codegraph-sqlite": "workspace:^",
     "@huanlin/dsh-plugin-codegraph-tool": "workspace:^",
     "@huanlin/dsh-plugin-codegraph-tree-sitter": "workspace:^"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
   }
 }

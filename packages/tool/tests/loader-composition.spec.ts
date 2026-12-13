@@ -9,11 +9,16 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, checkSessionLog } from '@deepseek-ai/dsh-session'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import { Session } from '@deepseek-ai/dsh-session-store'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type {} from '@deepseek-ai/dsh-session-data'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import Codegraph from '@huanlin/dsh-plugin-codegraph-service'
@@ -38,6 +43,24 @@ const stubInbox = (): Inbox => ({
 
 let root: string | undefined
 let context: Context | undefined
+
+/** dsh 0.3.0: the projection registry injects `sessionData`; mount it with the context. */
+function newContext(): Context {
+  const ctx = new Context()
+  new MemorySessionDataService(ctx)
+  return ctx
+}
+
+/**
+ * dsh 0.3.0 removed `Session.create`. Build writable Session data over an empty
+ * log and construct the Session from it (same header shape the old call used).
+ */
+function newSession(ctx: Context, id: string, cwd: string): Session {
+  const sid = SessionId(id)
+  const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id: sid, createdAt: 0, cwd, isSeeded: false }
+  const data = new ArraySessionData(checkSessionLog(sid, header, [], SessionLogOffset(0), 'snapshot'), ctx.sessionData)
+  return Session.fromData(data, { mode: 'create' })
+}
 
 afterEach(async () => {
   await context?.fiber.dispose()
@@ -76,7 +99,7 @@ const SEED = {
 function agent(ctx: Context, cwd: string): Agent {
   const scope = ctx.plugin(() => {})
   const id = SessionId('codegraph-loader-agent')
-  const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd, isSeeded: false })
+  const session = newSession(ctx, String(id), cwd)
   const value: Agent = {
     id,
     options: {},
@@ -113,7 +136,7 @@ async function boot(projectRoot: string, toolConfigLines: readonly string[] = []
     "- name: '@deepseek-ai/dsh-agent'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
-    "- name: '@deepseek-ai/dsh-tool-executor-native'",
+    "- name: '@deepseek-ai/dsh-tool-registry-native'",
     "- name: '@deepseek-ai/dsh-fs-local'",
     '  config:',
     `    cwd: ${JSON.stringify(projectRoot)}`,
@@ -124,7 +147,7 @@ async function boot(projectRoot: string, toolConfigLines: readonly string[] = []
     '',
   ].join('\n'))
 
-  const ctx = new Context()
+  const ctx = newContext()
   context = ctx
   ctx.baseUrl = `${pathToFileURL(projectRoot).href}/`
   await ctx.plugin(Loader)
@@ -134,7 +157,7 @@ async function boot(projectRoot: string, toolConfigLines: readonly string[] = []
     ['@deepseek-ai/dsh-agent', AgentRegistry],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
-    ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
+    ['@deepseek-ai/dsh-tool-registry-native', NativeToolRegistry],
     ['@deepseek-ai/dsh-fs-local', FsLocal],
     ['@huanlin/dsh-plugin-codegraph-service', Codegraph],
     ['@huanlin/dsh-plugin-codegraph-sqlite', CodegraphSqlite],
@@ -268,7 +291,7 @@ async function bootWithIndexer(projectRoot: string): Promise<Context> {
     "- name: '@deepseek-ai/dsh-agent'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
-    "- name: '@deepseek-ai/dsh-tool-executor-native'",
+    "- name: '@deepseek-ai/dsh-tool-registry-native'",
     "- name: '@deepseek-ai/dsh-fs-local'",
     '  config:',
     `    cwd: ${JSON.stringify(projectRoot)}`,
@@ -281,7 +304,7 @@ async function bootWithIndexer(projectRoot: string): Promise<Context> {
     '',
   ].join('\n'))
 
-  const ctx = new Context()
+  const ctx = newContext()
   context = ctx
   ctx.baseUrl = `${pathToFileURL(projectRoot).href}/`
   await ctx.plugin(Loader)
@@ -291,7 +314,7 @@ async function bootWithIndexer(projectRoot: string): Promise<Context> {
     ['@deepseek-ai/dsh-agent', AgentRegistry],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
-    ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
+    ['@deepseek-ai/dsh-tool-registry-native', NativeToolRegistry],
     ['@deepseek-ai/dsh-fs-local', FsLocal],
     ['@huanlin/dsh-plugin-codegraph-service', Codegraph],
     ['@huanlin/dsh-plugin-codegraph-sqlite', CodegraphSqlite],

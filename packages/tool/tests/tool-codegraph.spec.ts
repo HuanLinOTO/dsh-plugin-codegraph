@@ -4,11 +4,16 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, checkSessionLog } from '@deepseek-ai/dsh-session'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import { Session } from '@deepseek-ai/dsh-session-store'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type {} from '@deepseek-ai/dsh-session-data'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
@@ -25,6 +30,24 @@ import { readSlice } from '../src/source.ts'
 
 const roots: string[] = []
 let context: Context | undefined
+
+/** dsh 0.3.0: the projection registry injects `sessionData`; mount it with the context. */
+function newContext(): Context {
+  const ctx = new Context()
+  new MemorySessionDataService(ctx)
+  return ctx
+}
+
+/**
+ * dsh 0.3.0 removed `Session.create`. Build writable Session data over an empty
+ * log and construct the Session from it (same header shape the old call used).
+ */
+function newSession(ctx: Context, id: string, cwd: string): Session {
+  const sid = SessionId(id)
+  const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id: sid, createdAt: 0, cwd, isSeeded: false }
+  const data = new ArraySessionData(checkSessionLog(sid, header, [], SessionLogOffset(0), 'snapshot'), ctx.sessionData)
+  return Session.fromData(data, { mode: 'create' })
+}
 
 afterEach(async () => {
   await context?.fiber.dispose()
@@ -180,7 +203,7 @@ describe('source retrieval', () => {
   const caps = { maxLines: 3, maxChars: 100 }
 
   it('returns the requested line window', async () => {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     const root = await workspace({ 'a.ts': 'one\ntwo\nthree\nfour\n' })
     await ctx.plugin(LocalFileSystem, { cwd: root })
@@ -190,7 +213,7 @@ describe('source retrieval', () => {
   })
 
   it('clamps a range that runs past the file and reports line truncation', async () => {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     const root = await workspace({ 'a.ts': 'one\ntwo\nthree\nfour\nfive\n' })
     await ctx.plugin(LocalFileSystem, { cwd: root })
@@ -200,7 +223,7 @@ describe('source retrieval', () => {
   })
 
   it('reports character truncation separately from line truncation', async () => {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     const root = await workspace({ 'a.ts': 'abcdefghij\n' })
     await ctx.plugin(LocalFileSystem, { cwd: root })
@@ -209,7 +232,7 @@ describe('source retrieval', () => {
   })
 
   it('answers with no code when the file cannot be read', async () => {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     const root = await workspace()
     await ctx.plugin(LocalFileSystem, { cwd: root })
@@ -218,7 +241,7 @@ describe('source retrieval', () => {
   })
 
   it('forwards a caller signal to the filesystem seam', async () => {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     const root = await workspace({ 'a.ts': 'one\n' })
     await ctx.plugin(LocalFileSystem, { cwd: root })
@@ -463,13 +486,13 @@ describe('the tool plugin', () => {
   async function mount(root: string, config?: Record<string, unknown>): Promise<Context> {
     seen.length = 0
     indexed.length = 0
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     const store: CodegraphStoreProvider = {
@@ -496,7 +519,7 @@ describe('the tool plugin', () => {
   function agent(ctx: Context, cwd: string): Agent {
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-unit')
-    const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd, isSeeded: false })
+    const session = newSession(ctx, String(id), cwd)
     const value: Agent = {
       id, options: {}, session,
       inbox: stubInbox(),
@@ -523,8 +546,8 @@ describe('the tool plugin', () => {
   it('contributes its prompt section and schema', async () => {
     const root = await workspace()
     const ctx = await mount(root)
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('codegraph')
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('codegraph_index')
+    expect(ctx.tools.getAll().map(def => def.name)).toContain('codegraph')
+    expect(ctx.tools.getAll().map(def => def.name)).toContain('codegraph_index')
     const assembled = await ctx.systemPrompt.assemble()
     expect(assembled.sections.map(section => section.text).join('\n'))
       .toContain('Use codegraph for structural questions')
@@ -666,13 +689,13 @@ describe('the tool plugin', () => {
 
 describe('status against a root no store claims', () => {
   async function mountWithoutStore(root: string): Promise<Context> {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     await ctx.plugin(ToolCodegraph)
@@ -682,7 +705,7 @@ describe('status against a root no store claims', () => {
   function owner(ctx: Context, cwd: string): Agent {
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-unindexed')
-    const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd, isSeeded: false })
+    const session = newSession(ctx, String(id), cwd)
     const value: Agent = {
       id, options: {}, session,
       inbox: stubInbox(),
@@ -739,13 +762,13 @@ describe('answers a store returns when nothing resolves', () => {
   }
 
   async function mountEmpty(root: string): Promise<Context> {
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     ctx.codegraph.registerStore({
@@ -761,7 +784,7 @@ describe('answers a store returns when nothing resolves', () => {
   function owner(ctx: Context, cwd: string): Agent {
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-empty')
-    const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd, isSeeded: false })
+    const session = newSession(ctx, String(id), cwd)
     const value: Agent = {
       id, options: {}, session,
       inbox: stubInbox(),
@@ -826,13 +849,13 @@ describe('the last shapes a trace answer can take', () => {
 
   it('reports a trace whose origin is the unresolved end', async () => {
     const root = await workspace()
-    const ctx = new Context()
+    const ctx = newContext()
     context = ctx
     await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(Codegraph)
     ctx.codegraph.registerStore({
@@ -844,7 +867,7 @@ describe('the last shapes a trace answer can take', () => {
     await ctx.plugin(ToolCodegraph)
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-no-origin')
-    const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: root, isSeeded: false })
+    const session = newSession(ctx, String(id), root)
     const value: Agent = {
       id, options: {}, session,
       inbox: stubInbox(),

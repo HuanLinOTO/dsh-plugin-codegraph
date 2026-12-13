@@ -1,6 +1,6 @@
 {
   "name": "@huanlin/dsh-plugin-codegraph-sqlite",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Read-only SQLite store for the DeepSeek Harness code-graph seam — serves structural queries from the schema-v4 graph at .codegraph/codegraph.db, the same on-disk format the codegraph CLI writes",
   "keywords": [
     "dsh",
@@ -43,17 +43,20 @@
     "access": "public"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.19.0",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.2",
     "@huanlin/dsh-plugin-codegraph-service": "workspace:^"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-llm": "^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-util-values": "^0.3.0-alpha.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-llm": "^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-util-values": "^0.3.0-alpha.1"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
   }
 }

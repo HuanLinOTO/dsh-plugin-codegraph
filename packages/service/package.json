@@ -1,6 +1,6 @@
 {
   "name": "@huanlin/dsh-plugin-codegraph-service",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Service Definition for the DeepSeek Harness code-graph capability seam (ctx.codegraph): a graph-store and graph-indexer provider registry with per-query, order-independent selection over eight normalized structural queries",
   "keywords": [
     "dsh",
@@ -43,13 +43,16 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-brand": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-brand": "^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-llm": "^0.3.0-alpha.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-brand": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-brand": "^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-llm": "^0.3.0-alpha.1"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
   }
 }
