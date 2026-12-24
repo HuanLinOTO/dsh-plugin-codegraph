@@ -8,7 +8,7 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, checkSessionLog } 
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
-import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { MemorySessionDataService, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type {} from '@deepseek-ai/dsh-session-data'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
@@ -516,7 +516,7 @@ describe('the tool plugin', () => {
     return ctx
   }
 
-  function agent(ctx: Context, cwd: string): Agent {
+  async function agent(ctx: Context, cwd: string): Promise<Agent> {
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-unit')
     const session = newSession(ctx, String(id), cwd)
@@ -528,7 +528,7 @@ describe('the tool plugin', () => {
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(value)
+    await registerTestAgent(ctx, value)
     return value
   }
 
@@ -556,7 +556,7 @@ describe('the tool plugin', () => {
   it('rejects "index" as an operation on the query tool', async () => {
     const root = await workspace()
     const ctx = await mount(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     const result = await call(ctx, owner, { operation: 'index' })
     expect(result.isError).toBe(true)
   })
@@ -564,7 +564,7 @@ describe('the tool plugin', () => {
   it('runs the dedicated index tool against the resolved project root', async () => {
     const root = await workspace()
     const ctx = await mount(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     const result = await callIndex(ctx, owner, {})
     expect(result.isError).toBe(false)
     expect(indexed).toEqual([root])
@@ -591,7 +591,7 @@ describe('the tool plugin', () => {
   it('runs every operation and passes the resolved bounds down', async () => {
     const root = await workspace({ 'app.ts': 'function main() {}\n' })
     const ctx = await mount(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     for (const args of [
       { operation: 'search', query: 'main', kind: 'function', language: 'typescript' },
       { operation: 'node', symbol: 'main', include_code: true },
@@ -613,7 +613,7 @@ describe('the tool plugin', () => {
   it('omits source for node unless the model asks for it', async () => {
     const root = await workspace({ 'app.ts': 'function main() {}\n' })
     const ctx = await mount(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     const plain = await call(ctx, owner, { operation: 'node', symbol: 'main' }, 'plain')
     expect(plain.content.map(block => block.type === 'text' ? block.text : '').join(''))
       .not.toContain('function main() {}')
@@ -622,7 +622,7 @@ describe('the tool plugin', () => {
   it('clamps a model-supplied limit and depth into the configured range', async () => {
     const root = await workspace()
     const ctx = await mount(root, { defaultLimit: 7, maxLimit: 9, defaultDepth: 2, maxDepth: 3 })
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     await call(ctx, owner, { operation: 'search', query: 'main' }, 'default')
     await call(ctx, owner, { operation: 'search', query: 'main', limit: 500 }, 'over')
     await call(ctx, owner, { operation: 'search', query: 'main', limit: 0 }, 'under')
@@ -641,7 +641,7 @@ describe('the tool plugin', () => {
   ])('rejects %s without its required argument', async (_label, args, pattern) => {
     const root = await workspace()
     const ctx = await mount(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     const result = await call(ctx, owner, args)
     expect(result.isError).toBe(true)
     expect(result.content.map(block => block.type === 'text' ? block.text : '').join('')).toMatch(pattern)
@@ -702,7 +702,7 @@ describe('status against a root no store claims', () => {
     return ctx
   }
 
-  function owner(ctx: Context, cwd: string): Agent {
+  async function owner(ctx: Context, cwd: string): Promise<Agent> {
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-unindexed')
     const session = newSession(ctx, String(id), cwd)
@@ -714,7 +714,7 @@ describe('status against a root no store claims', () => {
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(value)
+    await registerTestAgent(ctx, value)
     return value
   }
 
@@ -722,7 +722,7 @@ describe('status against a root no store claims', () => {
     const root = await workspace()
     const ctx = await mountWithoutStore(root)
     const result = await executeOne(ctx, {
-      id: 'unindexed-status', name: 'codegraph', args: { operation: 'status' }, agent: owner(ctx, root),
+      id: 'unindexed-status', name: 'codegraph', args: { operation: 'status' }, agent: await owner(ctx, root),
     })
     expect(result.isError).toBe(false)
     const text = result.content.map(block => block.type === 'text' ? block.text : '').join('')
@@ -781,7 +781,7 @@ describe('answers a store returns when nothing resolves', () => {
     return ctx
   }
 
-  function owner(ctx: Context, cwd: string): Agent {
+  async function owner(ctx: Context, cwd: string): Promise<Agent> {
     const scope = ctx.plugin(() => {})
     const id = SessionId('codegraph-empty')
     const session = newSession(ctx, String(id), cwd)
@@ -793,7 +793,7 @@ describe('answers a store returns when nothing resolves', () => {
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(value)
+    await registerTestAgent(ctx, value)
     return value
   }
 
@@ -807,7 +807,7 @@ describe('answers a store returns when nothing resolves', () => {
     const root = await workspace()
     const ctx = await mountEmpty(root)
     const result = await executeOne(ctx, {
-      id: `empty-${label}`, name: 'codegraph', args, agent: owner(ctx, root),
+      id: `empty-${label}`, name: 'codegraph', args, agent: await owner(ctx, root),
     })
     expect(result.isError).toBe(false)
   })
@@ -815,7 +815,7 @@ describe('answers a store returns when nothing resolves', () => {
   it('runs the filtered operations with no filters supplied', async () => {
     const root = await workspace()
     const ctx = await mountEmpty(root)
-    const agentValue = owner(ctx, root)
+    const agentValue = await owner(ctx, root)
     for (const args of [{ operation: 'search', query: 'gone' }, { operation: 'files' }]) {
       const result = await executeOne(ctx, {
         id: `bare-${args.operation}`, name: 'codegraph', args, agent: agentValue,
@@ -829,7 +829,7 @@ describe('answers a store returns when nothing resolves', () => {
     const ctx = await mountEmpty(root)
     const result = await executeOne(ctx, {
       id: 'explore-missing', name: 'codegraph',
-      args: { operation: 'explore', query: 'gone' }, agent: owner(ctx, root),
+      args: { operation: 'explore', query: 'gone' }, agent: await owner(ctx, root),
     })
     expect(result.isError).toBe(false)
     expect(result.content.map(block => block.type === 'text' ? block.text : '').join(''))
@@ -876,7 +876,7 @@ describe('the last shapes a trace answer can take', () => {
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(value)
+    await registerTestAgent(ctx, value)
     const result = await executeOne(ctx, {
       id: 'trace-no-origin', name: 'codegraph',
       args: { operation: 'trace', from: 'gone', to: 'main' }, agent: value,

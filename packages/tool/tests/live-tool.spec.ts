@@ -15,7 +15,7 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, checkSessionLog } 
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
-import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { MemorySessionDataService, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type {} from '@deepseek-ai/dsh-session-data'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
@@ -134,7 +134,7 @@ describe.skipIf(!present)('tool-codegraph against a live external index', () => 
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(owner)
+    await registerTestAgent(ctx, owner)
 
     const calls: Record<string, unknown>[] = [
       { operation: 'status' },

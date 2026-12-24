@@ -13,7 +13,7 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, checkSessionLog } 
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
-import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { MemorySessionDataService, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type {} from '@deepseek-ai/dsh-session-data'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
@@ -96,7 +96,7 @@ const SEED = {
   ],
 }
 
-function agent(ctx: Context, cwd: string): Agent {
+async function agent(ctx: Context, cwd: string): Promise<Agent> {
   const scope = ctx.plugin(() => {})
   const id = SessionId('codegraph-loader-agent')
   const session = newSession(ctx, String(id), cwd)
@@ -115,7 +115,7 @@ function agent(ctx: Context, cwd: string): Agent {
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
-  ctx.agents.register(value)
+  await registerTestAgent(ctx, value)
   return value
 }
 
@@ -190,7 +190,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('answers structural questions from a graph on disk', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const status = await call(ctx, owner, { operation: 'status' }, 'status')
     expect(status.isError).toBe(false)
@@ -214,7 +214,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('resolves a name to its declaration rather than its import', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const result = await call(ctx, owner, { operation: 'node', symbol: 'helper' })
     expect(result.isError).toBe(false)
@@ -227,7 +227,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('reads source through ctx.fs for the composed operations', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const result = await call(ctx, owner, { operation: 'explore', query: 'main' })
     expect(result.isError).toBe(false)
@@ -237,7 +237,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('traces a call path and reports when none exists', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const found = await call(ctx, owner, { operation: 'trace', from: 'main', to: 'helper' }, 'trace-found')
     expect(resultText(found)).toContain('1 path from main to helper')
@@ -250,7 +250,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('honors a cordis.yml result limit on the model-facing answer', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root, ['    defaultLimit: 1', '    maxLimit: 1'])
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const result = await call(ctx, owner, { operation: 'search', query: 'helper', limit: 50 })
     // The model asked for 50; the deployment's cap decides, and the answer says it was capped.
@@ -260,7 +260,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('answers status honestly rather than failing when no store indexes the requested project', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const result = await call(ctx, owner, { operation: 'status', project_path: '/nonexistent/project' })
     expect(result.isError).toBe(false)
@@ -270,7 +270,7 @@ describe('tool-codegraph real Loader composition through cordis.yml', () => {
   it('fails loud on every other operation when no store indexes the requested project', async () => {
     root = await seedProject(SEED)
     const ctx = await boot(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
 
     const result = await call(ctx, owner, { operation: 'search', query: 'main', project_path: '/nonexistent/project' })
     expect(result.isError).toBe(true)
@@ -344,7 +344,7 @@ describe('codegraph_index real Loader composition through cordis.yml', () => {
       '',
     ].join('\n'))
     const ctx = await bootWithIndexer(root)
-    const owner = agent(ctx, root)
+    const owner = await agent(ctx, root)
     const databasePath = join(root, '.codegraph', 'codegraph.db')
 
     const before = await call(ctx, owner, { operation: 'status' }, 'before')
